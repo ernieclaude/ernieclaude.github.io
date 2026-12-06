@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bikepacking Trip Planner</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--bg:#f6f7f4;--card:#fff;--ink:#1d2421;--mute:#6a7570;--line:#dfe3dd;--accent:#1f6f54}
+:root{--bg:#f6f7f4;--card:#fff;--ink:#1d2421;--mute:#6a7570;--line:#dfe3dd;--accent:#1f6f54;--hl:#eef5f0;--rest:#fafaf7}
+@media(prefers-color-scheme:dark){:root{--bg:#121614;--card:#1b211e;--ink:#e6ebe8;--mute:#93a099;--line:#2d3832;--accent:#2f8a68;--hl:#243029;--rest:#171c19}}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 header{padding:12px 20px;background:var(--accent);color:#fff;display:flex;gap:12px;align-items:baseline}
@@ -15,10 +17,10 @@ main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px;max-widt
 @media(max-width:900px){main{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 form label{display:block;font-size:12px;color:var(--mute);margin:10px 0 3px}
-form input,form select,form textarea{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+form input,form select,form textarea{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--card);color:var(--ink)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 button{font:inherit;cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;padding:7px 12px}
-button.ghost{background:#fff;color:var(--accent)}
+button.ghost{background:var(--card);color:var(--accent)}
 button:disabled{opacity:.5;cursor:wait}
 form button[type=submit]{width:100%;margin-top:14px;padding:10px;font-weight:600}
 #status{margin-top:10px;font-size:12px;color:var(--mute);white-space:pre-wrap}
@@ -30,16 +32,23 @@ form button[type=submit]{width:100%;margin-top:14px;padding:10px;font-weight:600
 .tile small{display:block;color:var(--mute);font-size:11px}
 .stack>*+*{margin-top:14px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{font-size:11px;text-transform:uppercase;color:var(--mute);text-align:left;border-bottom:2px solid var(--line);padding:6px 6px;position:sticky;top:0;background:#fff}
+th{font-size:11px;text-transform:uppercase;color:var(--mute);text-align:left;border-bottom:2px solid var(--line);padding:6px 6px;position:sticky;top:0;background:var(--card)}
 td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
-tr.ride{cursor:pointer}tr.ride:hover,tr.sel{background:#eef5f0}
-tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
+tr.ride{cursor:pointer}tr.ride:hover,tr.sel{background:var(--hl)}tr.sel td:first-child{box-shadow:inset 3px 0 var(--accent)}
+tr.rest td{color:var(--mute);background:var(--rest);font-style:italic}
 .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
 .bar{display:inline-block;height:8px;border-radius:4px;vertical-align:middle;margin-right:6px}
 .scroll{overflow:auto;max-height:560px}
-.acts{white-space:nowrap}.acts a,.acts button{font-size:12px;padding:3px 8px;margin-right:3px;text-decoration:none;display:inline-block;border-radius:5px;border:1px solid var(--accent);color:var(--accent);background:#fff}
+.acts{white-space:nowrap}.acts a,.acts button{font-size:12px;padding:3px 8px;margin-right:3px;text-decoration:none;display:inline-block;border-radius:5px;border:1px solid var(--accent);color:var(--accent);background:var(--card)}
 #elev{width:100%;height:150px;display:block}
 .hint{font-size:12px;color:var(--mute)}
+.mini{float:right;font-size:11px;padding:1px 7px;margin:-3px 0 0;background:var(--card);color:var(--accent)}
+button.dirty{animation:pulse 1.5s infinite}@keyframes pulse{50%{box-shadow:0 0 0 4px rgba(47,138,104,.35)}}
+#bar{height:3px;margin-top:6px;border-radius:2px}
+#go:disabled+#bar{background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat;background-size:40% 100%;animation:sl 1s infinite linear}@keyframes sl{from{background-position:-40% 0}to{background-position:140% 0}}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#222;color:#fff;padding:8px 14px;border-radius:20px;opacity:0;transition:.25s;pointer-events:none;z-index:2000}#toast.on{opacity:1;transform:translate(-50%,0)}
+#out.noplan>:not(#map){display:none}
+kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;font-size:11px}
 .pill{padding:1px 7px;border-radius:9px;color:#fff;font-size:12px;font-weight:600}
 </style>
 </head>
@@ -49,9 +58,9 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 <main>
 <aside class="card">
 <form id="f">
-  <label>Start (place name, or "lat,lon", or click the map)</label>
+  <label>Start (place name, "lat,lon", or click the map) <button type="button" class="mini" id="locate" title="Use my current location">📍 here</button></label>
   <input id="start" required placeholder="Portland, OR">
-  <label>End</label>
+  <label>End <button type="button" class="mini" id="swap" title="Swap start and end">⇄ swap</button></label>
   <input id="end" required placeholder="San Francisco, CA">
   <label>Via points (optional, one per line)</label>
   <textarea id="via" rows="2" placeholder="Eugene, OR"></textarea>
@@ -68,13 +77,14 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
     <div><label>Routing profile</label>
       <select id="profile"><option value="trekking">Touring (trekking)</option><option value="fastbike">Road (fastbike)</option><option value="gravel">Gravel</option><option value="mtb">MTB</option></select></div>
   </div>
-  <button type="submit" id="go">Plan trip</button>
+  <button type="submit" id="go">Plan trip</button><div id="bar"></div>
   <div id="status"></div>
 </form>
 <p class="hint">Weather: real forecast for days within 16 days; otherwise the average of the same dates in the last 3 years. Stages are split evenly so they average close to your daily target.</p>
+<p class="hint">Tips: tweaking speed, units, distance, rest days or date updates the plan live. <kbd>←</kbd> <kbd>→</kbd> step through days. Click the map to set start/end.</p>
 </aside>
 
-<section class="stack" id="out" hidden>
+<section class="stack noplan" id="out">
   <div class="tiles" id="tiles"></div>
   <div id="map"></div>
   <div class="card"><b>Elevation profile</b> <span class="hint">(hover to see the spot on the map)</span><svg id="elev" preserveAspectRatio="none"></svg></div>
@@ -93,9 +103,10 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 </section>
 </main>
 
+<div id="toast"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = 'daa2c4c 2026-12-06 18:29Z', BUILD_TS = 1796581790; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = 'b8bbabd 2026-12-06 19:04Z', BUILD_TS = 1796583867; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 const ago = sec => {
   const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
@@ -139,6 +150,8 @@ const hrs = h => Math.floor(h) + 'h' + String(Math.round((h % 1) * 60)).padStart
 const dayColor = k => `hsl(${(k * 47) % 360},68%,42%)`;
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
 const SNAP_API = 'https://bikepack-snaps.ernieclaude.workers.dev/';
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2500); }
 let snapNote = '';
 function status(msg, err) { const s = $('#status'); s.textContent = (snapNote ? snapNote + '\n' : '') + msg; s.className = err ? 'err' : ''; }
 
@@ -374,7 +387,8 @@ async function nameStages(thisPlan) {
 }
 
 // ---------- rendering ----------
-function renderAll() {
+let selDay = null;
+function renderAll(refit = true) {
   const rides = plan.days.filter(d => d.type === 'ride'), restN = plan.days.length - rides.length;
   const total = plan.pts[plan.pts.length - 1].d, up = rides.reduce((a, d) => a + d.up, 0);
   const comfort = Math.round(rides.reduce((a, d) => a + d.score, 0) / rides.length);
@@ -392,7 +406,8 @@ function renderAll() {
     ['Unpaved', plan.unpaved == null ? '—' : Math.round(plan.unpaved * 100) + '%', 'estimated from OSM tags']
   ].map(([a, b, c]) => `<div class="tile"><span>${a}</span><b>${b}</b><small>${c}</small></div>`).join('');
   $('#method').innerHTML = `<b>How it's computed.</b> Comfort starts at 100 per day and loses points for heat (&gt;75°F) / cold (&lt;57°F or frost), rain amount and wet-day odds, headwind (vs the route's actual bearing) and gusts, climbing, and riding after dark (ride time vs daylight). Likely finish adds ½ day for each day scoring &lt;30 and ⅕ day for each &lt;45 (you'd probably wait out or shorten those). Dates beyond the 16-day forecast use the 3-year average for the same dates, so treat them as climatology, not a forecast.`;
-  renderMap(); renderElev(); renderTable();
+  document.title = `${plan.startName} → ${plan.endName} · ${rides.length} riding days · Bikepack`;
+  renderMap(refit); renderElev(); renderTable();
   $('#uploadHint').innerHTML = 'Garmin / RideWithGPS don’t offer free public upload APIs, so: download the GPX (or ZIP) then use <a href="https://connect.garmin.com/modern/import-data" target="_blank">Garmin Connect → Import</a> or <a href="https://ridewithgps.com/routes/new" target="_blank">RideWithGPS → Import</a>. On a phone, the <b>Share</b> button sends the GPX straight to the Garmin Connect / RideWithGPS app.';
 }
 function renderTable() {
@@ -403,24 +418,30 @@ function renderTable() {
     const w = d.w;
     const wx = w ? `${temp(w.tmax)}/${temp(w.tmin)} · ${rain(w.p)}${w.src === '3-yr avg' ? ' (' + Math.round(w.wetP * 100) + '% wet)' : ''}` : 'n/a';
     const wd = w ? `${wind(w.ws * 0.6)} ${d.hw > 3 ? 'head ' + wind(d.hw) : d.hw < -3 ? 'tail ' + wind(-d.hw) : 'cross'}` : '';
-    return `<tr class="ride" data-i="${idx}"><td><span class="sw" style="background:${dayColor(d.n)}"></span>${d.n}</td><td>${fmtShort(d.date)}</td>
+    return `<tr class="ride${d.n === selDay ? ' sel' : ''}" data-i="${idx}" data-n="${d.n}"><td><span class="sw" style="background:${dayColor(d.n)}"></span>${d.n}</td><td>${fmtShort(d.date)}</td>
       <td>${esc(d.fromName)} → ${esc(d.toName)}</td><td>${dist(d.dist)}</td><td>${elev(d.up)}</td><td>${hrs(d.hours)}</td>
       <td title="${w ? w.src : ''}">${wx}</td><td>${wd}</td>
       <td><span class="bar" style="width:${d.score * .6}px;background:${scoreColor(d.score)}"></span>${pill(d.score)}</td>
       <td class="acts"><button type="button" data-gpx="${idx}">GPX</button>${canShare ? `<button type="button" data-share="${idx}">Share</button>` : ''}<a href="https://connect.garmin.com/modern/import-data" target="_blank" title="Open Garmin Connect import">Garmin</a><a href="https://ridewithgps.com/routes/new" target="_blank" title="Open RideWithGPS import">RWGPS</a></td></tr>`;
   }).join('');
 }
-function renderMap() {
+function initMap() {
   if (!map) {
-    map = L.map('map');
+    map = L.map('map').setView([39, -98], 4);
     const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
     const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap' });
     osm.addTo(map); L.control.layers({ OpenStreetMap: osm, OpenTopoMap: topo }).addTo(map);
-    map.on('click', e => { const s = $('#start'), en = $('#end'), v = e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4); if (!s.value) s.value = v; else if (!en.value) en.value = v; });
+    map.on('click', e => {
+      const s = $('#start'), en = $('#end'), t = !s.value ? s : !en.value ? en : null; if (!t) return;
+      t.value = e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4); t.dispatchEvent(new Event('input', { bubbles: true })); toast((t === s ? 'Start' : 'End') + ' set from map');
+    });
   }
+}
+function renderMap(fit) {
+  initMap();
   layers.forEach(l => l.remove()); layers = [];
   plan.days.filter(d => d.type === 'ride').forEach(d => {
-    const line = L.polyline(thin(plan.pts.slice(d.i0, d.i1 + 1), 800).map(p => [p.lat, p.lon]), { color: dayColor(d.n), weight: 5, opacity: .85 })
+    const line = L.polyline(thin(plan.pts.slice(d.i0, d.i1 + 1), 800).map(p => [p.lat, p.lon]), { color: dayColor(d.n), weight: d.n === selDay ? 9 : 5, opacity: .85 })
       .bindTooltip(`Day ${d.n} · ${fmtShort(d.date)} · ${dist(d.dist)} · comfort ${d.score}`).addTo(map);
     d.line = line; layers.push(line);
     layers.push(L.circleMarker([d.to.lat, d.to.lon], { radius: 9, color: '#fff', weight: 2, fillColor: dayColor(d.n), fillOpacity: 1 })
@@ -428,7 +449,7 @@ function renderMap() {
   });
   const s = plan.pts[0], e = plan.pts[plan.pts.length - 1];
   layers.push(L.marker([s.lat, s.lon]).bindPopup('Start').addTo(map), L.marker([e.lat, e.lon]).bindPopup('Finish').addTo(map));
-  map.fitBounds(L.latLngBounds(plan.pts.filter((_, i) => i % 20 === 0).map(p => [p.lat, p.lon])), { padding: [20, 20] });
+  if (fit) map.fitBounds(L.latLngBounds(plan.pts.filter((_, i) => i % 20 === 0).map(p => [p.lat, p.lon])), { padding: [20, 20] });
   setTimeout(() => map.invalidateSize(), 50);
 }
 function renderElev() {
@@ -439,10 +460,10 @@ function renderElev() {
   let bands = '';
   plan.days.filter(d => d.type === 'ride').forEach(d => {
     const seg = pts.slice(d.i0, d.i1 + 1).filter((_, i) => i % step === 0 || i === 0);
-    bands += `<path d="M${x(seg[0])},${H - 14} ${seg.map(p => `L${x(p)},${y(p)}`).join(' ')} L${x(seg[seg.length - 1])},${H - 14}Z" fill="${dayColor(d.n)}" opacity=".55"/>
+    bands += `<path d="M${x(seg[0])},${H - 14} ${seg.map(p => `L${x(p)},${y(p)}`).join(' ')} L${x(seg[seg.length - 1])},${H - 14}Z" fill="${dayColor(d.n)}" opacity="${d.n === selDay ? .95 : selDay ? .35 : .55}"/>
       <line x1="${x(d.to)}" x2="${x(d.to)}" y1="0" y2="${H - 14}" stroke="#999" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`;
   });
-  svg.innerHTML = bands + `<text x="4" y="12" font-size="11" fill="#666">${elev(hi)}</text><text x="4" y="${H - 16}" font-size="11" fill="#666">${elev(lo)}</text>`;
+  svg.innerHTML = bands + `<text x="4" y="12" font-size="11" fill="currentColor" opacity=".6">${elev(hi)}</text><text x="4" y="${H - 16}" font-size="11" fill="currentColor" opacity=".6">${elev(lo)}</text>`;
   svg.onmousemove = e => {
     const r = svg.getBoundingClientRect(), target = (e.clientX - r.left) / r.width * total;
     const p = pts.reduce((b, q) => Math.abs(q.d - target) < Math.abs(b.d - target) ? q : b, pts[0]);
@@ -461,8 +482,23 @@ $('#days').addEventListener('click', async e => {
     try { if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: g.name }); else download(g.name, g.text); } catch { /* cancelled */ }
     return;
   }
-  const d = plan.days[+t.dataset.i]; document.querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel')); t.classList.add('sel');
-  map.fitBounds(d.line.getBounds(), { padding: [30, 30] }); d.line.openTooltip(); window.scrollTo({ top: $('#map').offsetTop - 60, behavior: 'smooth' });
+  selectDay(plan.days[+t.dataset.i].n, 'click');
+});
+$('#days').addEventListener('mouseover', e => { const r = e.target.closest('tr.ride'); if (r && plan) { const d = plan.days[+r.dataset.i]; d.line && d.line.setStyle({ weight: 9 }); } });
+$('#days').addEventListener('mouseout', e => { const r = e.target.closest('tr.ride'); if (r && plan) { const d = plan.days[+r.dataset.i]; d.line && d.line.setStyle({ weight: d.n === selDay ? 9 : 5 }); } });
+function selectDay(n, how) {
+  const d = plan && plan.days.find(x => x.type === 'ride' && x.n === n); if (!d) return;
+  selDay = n; document.querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel'));
+  const row = document.querySelector(`tr.ride[data-n="${n}"]`); if (row) { row.classList.add('sel'); if (how === 'key') row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  plan.days.forEach(x => x.line && x.line.setStyle({ weight: x.n === n ? 9 : 5 }));
+  d.line.bringToFront(); map.fitBounds(d.line.getBounds(), { padding: [30, 30] }); d.line.openTooltip(); renderElev(); writeHash();
+  if (how === 'click') window.scrollTo({ top: $('#map').offsetTop - 60, behavior: 'smooth' });
+}
+document.addEventListener('keydown', e => {
+  if (!plan || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key === 'ArrowRight' || e.key === 'j' ? 1 : e.key === 'ArrowLeft' || e.key === 'k' ? -1 : 0; if (!k) return;
+  const n = plan.days.filter(d => d.type === 'ride').length; e.preventDefault();
+  selectDay(Math.min(n, Math.max(1, (selDay || (k > 0 ? 0 : n + 1)) + k)), 'key');
 });
 $('#dlAll').onclick = async () => download('full-trip.gpx', gpx(`${plan.startName} to ${plan.endName}`, await fullPts(), [{ ...plan.pts[0], name: 'Start' }, { ...plan.pts[plan.pts.length - 1], name: 'Finish' }, ...plan.days.filter(d => d.type === 'ride').map(d => ({ ...d.to, name: `Day ${d.n} end: ${d.toName}` }))]));
 $('#dlZip').onclick = async () => download('bikepacking-days.zip', zip(await Promise.all(plan.days.filter(d => d.type === 'ride').map(dayGpx))));
@@ -473,7 +509,7 @@ function applyUnits() {
   if (old !== U) { // convert the numeric fields in place
     const k = mi ? 1 / 1.609344 : 1.609344; ['perday', 'speed'].forEach(id => { const el = $('#' + id); el.value = Math.round(el.value * k * 2) / 2; });
   }
-  if (plan && !$('#out').hidden) renderAll();
+  if (plan) renderAll(false);
 }
 $('#units').onchange = applyUnits;
 
@@ -488,6 +524,7 @@ const routeKey = () => fnv(JSON.stringify([$('#start').value.trim(), $('#end').v
 const wxKey = () => fnv(routeKey() + JSON.stringify([perDayMeters(), +$('#restEvery').value || 0, $('#date').value]));
 function writeHash() {
   const p = new URLSearchParams(Object.fromEntries(FIELDS.map(i => [i, $('#' + i).value])));
+  if (selDay) p.set('day', selDay);
   if (BUILD_TS) p.set('mv', BUILD_TS); // minimum version: a recipient on an older build refreshes before reading this link
   if (cache.z && cache.zrk === routeKey()) p.set('z', cache.z);
   history.replaceState(null, '', '#' + p);
@@ -565,7 +602,13 @@ function setUnitsUI() {
   U = $('#units').value === 'mi' ? 'mi' : 'km';
   document.querySelectorAll('.u-d').forEach(e => e.textContent = U); document.querySelectorAll('.u-s').forEach(e => e.textContent = U === 'mi' ? 'mph' : 'km/h');
 }
-async function runPlan() {
+let running = false, again = false, wantDay = null;
+async function runPlan() { // inputs can change mid-run; run again afterwards with the latest values
+  if (running) { again = true; return; }
+  running = true; try { await runPlanInner(); } finally { running = false; if (again) { again = false; runPlan(); } }
+}
+async function runPlanInner() {
+  if (!(perDayMeters() >= 1000) || !$('#date').value) { status('Enter a daily distance and a start date.', true); return; }
   const btn = $('#go'); btn.disabled = true;
   try {
     const kmPerUnit = U === 'mi' ? 1.609344 : 1;
@@ -583,6 +626,7 @@ async function runPlan() {
     }
     const days = makeStages(R.pts, perDayM, restEvery, parseD($('#date').value), R.cr), rides = days.filter(d => d.type === 'ride');
     rides.forEach(d => { d.fromName = d.n === 1 ? R.sn : `Day ${d.n - 1} end`; d.toName = d.n === rides.length ? R.en : `Day ${d.n} end`; });
+    const fresh = !plan || plan.pts !== R.pts; if (fresh) selDay = null;
     const myPlan = plan = { pts: R.pts, full: R.full, wp: R.wp, profile, days, startName: R.sn, endName: R.en, unpaved: R.un };
     if (cache.wk === wk && cache.wx && cache.wx.length === rides.length) rides.forEach((d, i) => { d.w = unpackW(cache.wx[i]); });
     else {
@@ -595,7 +639,8 @@ async function runPlan() {
     const named = cache.wk === wk && cache.nm && cache.nm.length === rides.length;
     if (named) rides.forEach((d, i) => { d.toName = cache.nm[i]; d.fromName = i ? cache.nm[i - 1] : R.sn; });
     rides.forEach(d => derive(d, speed));
-    $('#out').hidden = false; renderAll();
+    $('#out').classList.remove('noplan'); renderAll(fresh);
+    if (wantDay) { selectDay(wantDay, 'hash'); wantDay = null; } else if (selDay > rides.length) selDay = null;
     localStorage.setItem('form', JSON.stringify(Object.fromEntries(FIELDS.map(i => [i, $('#' + i).value]))));
     await buildZ(); writeHash();
     if (named) status('Done (restored from link, nothing re-fetched).');
@@ -607,10 +652,10 @@ async function runPlan() {
       });
     }
   } catch (err) { status(err.message, true); console.error(err); }
-  btn.disabled = false;
+  btn.disabled = false; updateGoState();
 }
 async function copyLink(text, what) {
-  try { await navigator.clipboard.writeText(text); status(`${what} copied (${text.length} characters).`); }
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied (${text.length} characters)`); }
   catch { prompt(`Copy this ${what.toLowerCase()}:`, text); }
 }
 $('#fullLink').onclick = async () => { await buildZ(); writeHash(); copyLink(location.href, 'Full link'); };
@@ -623,7 +668,27 @@ $('#shortLink').onclick = async () => {
   } catch (e) { status('Short link failed (' + e.message + '). Use "Copy full link" instead.', true); }
 };
 $('#f').addEventListener('submit', ev => { ev.preventDefault(); runPlan(); });
-$('#f').addEventListener('input', writeHash);
+function updateGoState() {
+  const b = $('#go'); if (!plan) { b.textContent = 'Plan trip'; b.classList.remove('dirty'); return; }
+  const dirty = cache.rk !== routeKey(); b.textContent = dirty ? 'Re-route & plan' : 'Update plan'; b.classList.toggle('dirty', dirty);
+}
+function redrive() { // speed only affects ride time/comfort: recompute instantly, no network
+  const sp = +$('#speed').value * (U === 'mi' ? 1.609344 : 1); if (!(sp > 0)) return;
+  plan.days.forEach(d => d.type === 'ride' && derive(d, sp)); renderAll(false);
+}
+let replanT;
+$('#f').addEventListener('input', e => {
+  writeHash(); updateGoState(); if (!plan) return;
+  if (e.target.id === 'speed') return redrive();
+  if (['perday', 'restEvery', 'date'].includes(e.target.id) && cache.rk === routeKey()) { clearTimeout(replanT); replanT = setTimeout(runPlan, 800); } // route cached: only weather refetch
+});
+$('#locate').onclick = () => {
+  if (!navigator.geolocation) return toast('Geolocation not available');
+  toast('Locating…');
+  navigator.geolocation.getCurrentPosition(p => { const s = $('#start'); s.value = p.coords.latitude.toFixed(4) + ',' + p.coords.longitude.toFixed(4); s.dispatchEvent(new Event('input', { bubbles: true })); toast('Start set to your location'); }, e => toast('Location failed: ' + e.message));
+};
+$('#swap').onclick = () => { const s = $('#start'), e = $('#end'); [s.value, e.value] = [e.value, s.value]; s.dispatchEvent(new Event('input', { bubbles: true })); };
+initMap();
 $('#f').addEventListener('change', writeHash); // fires after the units handler has converted the numbers
 
 async function startup() {
@@ -642,7 +707,7 @@ async function startup() {
   if (p.has('start') && p.has('end')) {
     FIELDS.forEach(k => { if (p.has(k) && $('#' + k)) $('#' + k).value = p.get(k); });
     setUnitsUI();
-    snapNote = ''; if (p.get('z')) await primeCache(p.get('z')); else if (p.has('start')) snapNote = 'Link has no snapshot (inputs only) — recomputing.';
+    wantDay = +p.get('day') || null; snapNote = ''; if (p.get('z')) await primeCache(p.get('z')); else if (p.has('start')) snapNote = 'Link has no snapshot (inputs only) — recomputing.';
     return runPlan();
   }
   const saved = JSON.parse(localStorage.getItem('form') || 'null');
