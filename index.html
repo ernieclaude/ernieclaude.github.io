@@ -93,9 +93,18 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = '8540254 2026-12-06 17:34Z', BUILD_TS = 1796578449; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = '05d8bfa 2026-12-06 17:40Z', BUILD_TS = 1796578810; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
-$('#build').textContent = 'build ' + BUILD;
+const ago = sec => {
+  const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? u(d, 'day') + ', ' + u(h, 'hour') : h ? u(h, 'hour') + ', ' + u(m, 'minute') : u(m, 'minute') + ', ' + u(sec % 60, 'second');
+};
+function tickBuild() { // per-second under an hour, per-minute precision after that
+  const age = Math.max(0, Math.floor(Date.now() / 1000 - BUILD_TS));
+  $('#build').textContent = 'build ' + BUILD + (BUILD_TS ? ` (${ago(age)} ago)` : '');
+  setTimeout(tickBuild, age < 3600 ? 1000 : 60000 - Date.now() % 60000 + 50);
+}
+tickBuild();
 const MI = 1609.344, FT = 3.28084;
 let U = 'mi', plan = null, map, layers = [], hoverMarker;
 
