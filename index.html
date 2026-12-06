@@ -108,7 +108,7 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;paddi
 <div id="toast"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = '9ec3b29 2026-12-06 22:35Z', BUILD_TS = 1796596558; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = 'cba6861 2026-12-06 22:43Z', BUILD_TS = 1796597037; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 const ago = sec => {
   const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
@@ -166,20 +166,55 @@ async function geocode(q) {
   if (!j.length) throw new Error('Could not find "' + q + '"');
   return { lat: +j[0].lat, lon: +j[0].lon, name: j[0].display_name.split(',').slice(0, 2).join(',') };
 }
-async function route(wps, profile) {
+const legCache = new Map();
+async function brouterGet(wps, profile, tries) {
   const lonlats = wps.map(w => w.lon.toFixed(6) + ',' + w.lat.toFixed(6)).join('|');
   const url = `https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile}&alternativeidx=0&format=geojson`;
   let last;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(url);
       if (r.ok) return await r.json();
       last = (await r.text()).slice(0, 200);
     } catch (e) { last = e.message; }
-    status('Routing… server busy, retry ' + (i + 1) + '/4');
-    await sleep(2000 * (i + 1));
+    if (i < tries - 1) { status('Routing… server busy, retry ' + (i + 1) + '/' + (tries - 1)); await sleep(1500 * (i + 1) + Math.random() * 1000); }
   }
-  throw new Error('Routing failed: ' + last + '\n(Very long routes: add via points to split it.)');
+  throw new Error(last);
+}
+// One leg; if the server keeps refusing, route its two halves separately (joined at the road nearest the midpoint).
+async function routeLeg(a, b, profile, depth) {
+  const key = [a.lon, a.lat, b.lon, b.lat].map(x => x.toFixed(5)).join() + profile;
+  if (legCache.has(key)) return legCache.get(key);
+  let f;
+  try { f = (await brouterGet([a, b], profile, depth ? 3 : 4)).features[0]; }
+  catch (e) {
+    if (depth >= 4 || hav(a, b) < 15000) throw e;
+    status('Routing… splitting a long leg');
+    const m = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
+    const f1 = await routeLeg(a, m, profile, depth + 1), f2 = await routeLeg(m, b, profile, depth + 1);
+    f = joinLegs([f1, f2]);
+  }
+  legCache.set(key, f);
+  return f;
+}
+function joinLegs(fs) {
+  const coords = [], msgs = [];
+  fs.forEach((f, i) => {
+    coords.push(...(i ? f.geometry.coordinates.slice(1) : f.geometry.coordinates));
+    const m = f.properties.messages || []; if (m.length) msgs.push(...(msgs.length ? m.slice(1) : m));
+  });
+  return { geometry: { coordinates: coords }, properties: { messages: msgs } };
+}
+async function route(wps, profile) {
+  try { return await brouterGet(wps, profile, 2); }
+  catch (e) {
+    status('Routing… one big request failed, trying leg by leg');
+    try {
+      const legs = [];
+      for (let i = 0; i < wps.length - 1; i++) legs.push(await routeLeg(wps[i], wps[i + 1], profile, 0));
+      return { features: [joinLegs(legs)] };
+    } catch (e2) { throw new Error('Routing failed: ' + e2.message + '\n(Server busy — try again in a minute.)'); }
+  }
 }
 function surfaceUnpaved(msgs) {
   if (!msgs || msgs.length < 2) return null;
