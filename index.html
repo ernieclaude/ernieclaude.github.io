@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bikepacking Trip Planner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#f6f7f4;--card:#fff;--ink:#1d2421;--mute:#6a7570;--line:#dfe3dd;--accent:#1f6f54}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:12px 20px;background:var(--accent);color:#fff;display:flex;gap:12px;align-items:baseline}
+header h1{margin:0;font-size:18px}header small{opacity:.8}
+main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px;max-width:1500px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+form label{display:block;font-size:12px;color:var(--mute);margin:10px 0 3px}
+form input,form select,form textarea{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit;cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;padding:7px 12px}
+button.ghost{background:#fff;color:var(--accent)}
+button:disabled{opacity:.5;cursor:wait}
+form button[type=submit]{width:100%;margin-top:14px;padding:10px;font-weight:600}
+#status{margin-top:10px;font-size:12px;color:var(--mute);white-space:pre-wrap}
+#status.err{color:#b3261e}
+#map{height:520px;border-radius:10px;border:1px solid var(--line)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tile b{display:block;font-size:20px}.tile span{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.tile small{display:block;color:var(--mute);font-size:11px}
+.stack>*+*{margin-top:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-size:11px;text-transform:uppercase;color:var(--mute);text-align:left;border-bottom:2px solid var(--line);padding:6px 6px;position:sticky;top:0;background:#fff}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr.ride{cursor:pointer}tr.ride:hover,tr.sel{background:#eef5f0}
+tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.bar{display:inline-block;height:8px;border-radius:4px;vertical-align:middle;margin-right:6px}
+.scroll{overflow:auto;max-height:560px}
+.acts{white-space:nowrap}.acts a,.acts button{font-size:12px;padding:3px 8px;margin-right:3px;text-decoration:none;display:inline-block;border-radius:5px;border:1px solid var(--accent);color:var(--accent);background:#fff}
+#elev{width:100%;height:150px;display:block}
+.hint{font-size:12px;color:var(--mute)}
+.pill{padding:1px 7px;border-radius:9px;color:#fff;font-size:12px;font-weight:600}
+</style>
+</head>
+<body>
+<header><h1>🚲 Bikepacking Trip Planner</h1><small>BRouter · Open-Meteo · OpenStreetMap — all free, no keys</small></header>
+<main>
+<aside class="card">
+<form id="f">
+  <label>Start (place name, or "lat,lon", or click the map)</label>
+  <input id="start" required placeholder="Portland, OR">
+  <label>End</label>
+  <input id="end" required placeholder="San Francisco, CA">
+  <label>Via points (optional, one per line)</label>
+  <textarea id="via" rows="2" placeholder="Eugene, OR"></textarea>
+  <div class="row">
+    <div><label>Start date</label><input id="date" type="date" required></div>
+    <div><label>Units</label><select id="units"><option value="mi">miles / °F</option><option value="km">km / °C</option></select></div>
+  </div>
+  <div class="row">
+    <div><label>Distance per day (<span class="u-d">mi</span>)</label><input id="perday" type="number" min="5" step="1" value="60" required></div>
+    <div><label>Rest day after every N rides</label><input id="restEvery" type="number" min="0" step="1" value="4"></div>
+  </div>
+  <div class="row">
+    <div><label>Moving speed (<span class="u-s">mph</span>)</label><input id="speed" type="number" min="3" step="0.5" value="10"></div>
+    <div><label>Routing profile</label>
+      <select id="profile"><option value="trekking">Touring (trekking)</option><option value="fastbike">Road (fastbike)</option><option value="gravel">Gravel</option><option value="mtb">MTB</option></select></div>
+  </div>
+  <button type="submit" id="go">Plan trip</button>
+  <div id="status"></div>
+</form>
+<p class="hint">Weather: real forecast for days within 16 days; otherwise the average of the same dates in the last 3 years. Stages are split evenly so they average close to your daily target.</p>
+</aside>
+
+<section class="stack" id="out" hidden>
+  <div class="tiles" id="tiles"></div>
+  <div id="map"></div>
+  <div class="card"><b>Elevation profile</b> <span class="hint">(hover to see the spot on the map)</span><svg id="elev" preserveAspectRatio="none"></svg></div>
+  <div class="card">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <b style="flex:1">Day by day</b>
+      <button type="button" class="ghost" id="dlAll">Full trip GPX</button>
+      <button type="button" id="dlZip">All days (ZIP of GPX)</button>
+    </div>
+    <div class="scroll"><table id="days"></table></div>
+    <p class="hint" id="uploadHint"></p>
+  </div>
+  <div class="card hint" id="method"></div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const MI = 1609.344, FT = 3.28084;
+let U = 'mi', plan = null, map, layers = [], hoverMarker;
+
+// ---------- helpers ----------
+const iso = d => d.toISOString().slice(0, 10);
+const parseD = s => new Date(s + 'T00:00:00Z');
+const addDays = (d, n) => { const x = new Date(d); x.setUTCDate(x.getUTCDate() + n); return x; };
+const shiftY = (d, n) => new Date(Date.UTC(d.getUTCFullYear() + n, d.getUTCMonth(), d.getUTCDate()));
+const fmtDate = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const fmtShort = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const rad = x => x * Math.PI / 180;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+function hav(a, b) {
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+const dist = m => U === 'mi' ? (m / MI).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km';
+const elev = m => U === 'mi' ? Math.round(m * FT).toLocaleString() + ' ft' : Math.round(m).toLocaleString() + ' m';
+const temp = c => U === 'mi' ? Math.round(c * 9 / 5 + 32) + '°F' : Math.round(c) + '°C';
+const wind = k => U === 'mi' ? Math.round(k / 1.609) + ' mph' : Math.round(k) + ' km/h';
+const rain = mm => U === 'mi' ? (mm / 25.4).toFixed(2) + ' in' : mm.toFixed(1) + ' mm';
+const hrs = h => Math.floor(h) + 'h' + String(Math.round((h % 1) * 60)).padStart(2, '0');
+const dayColor = k => `hsl(${(k * 47) % 360},68%,42%)`;
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+function status(msg, err) { const s = $('#status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+// ---------- geocoding / routing ----------
+async function geocode(q) {
+  const m = q.trim().match(/^(-?\d+(\.\d+)?)\s*,\s*(-?\d+(\.\d+)?)$/);
+  if (m) return { lat: +m[1], lon: +m[3], name: q.trim() };
+  const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q));
+  const j = await r.json();
+  if (!j.length) throw new Error('Could not find "' + q + '"');
+  return { lat: +j[0].lat, lon: +j[0].lon, name: j[0].display_name.split(',').slice(0, 2).join(',') };
+}
+async function route(wps, profile) {
+  const lonlats = wps.map(w => w.lon.toFixed(6) + ',' + w.lat.toFixed(6)).join('|');
+  const url = `https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile}&alternativeidx=0&format=geojson`;
+  let last;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.json();
+      last = (await r.text()).slice(0, 200);
+    } catch (e) { last = e.message; }
+    status('Routing… server busy, retry ' + (i + 1) + '/4');
+    await sleep(2000 * (i + 1));
+  }
+  throw new Error('Routing failed: ' + last + '\n(Very long routes: add via points to split it.)');
+}
+function surfaceUnpaved(msgs) {
+  if (!msgs || msgs.length < 2) return null;
+  const h = msgs[0], di = h.indexOf('Distance'), wi = h.indexOf('WayTags');
+  let tot = 0, unp = 0;
+  for (const r of msgs.slice(1)) {
+    const d = +r[di], t = r[wi] || '';
+    tot += d;
+    if ((/surface=(unpaved|gravel|fine_gravel|dirt|ground|compacted|sand|grass|mud|earth|pebblestone)/.test(t) || /highway=(track|path)/.test(t)) && !/surface=(asphalt|paved|concrete|paving_stones)/.test(t)) unp += d;
+  }
+  return tot ? unp / tot : null;
+}
+function buildPoints(coords) {
+  const pts = []; let cum = 0;
+  coords.forEach((c, i) => {
+    const p = { lon: c[0], lat: c[1], ele: c[2] ?? 0, d: 0 };
+    if (i) { cum += hav(pts[i - 1], p); } p.d = cum; pts.push(p);
+  });
+  return pts;
+}
+function climb(pts, i0, i1) {
+  let up = 0, down = 0, ref = pts[i0].ele;
+  for (let i = i0 + 1; i <= i1; i++) {
+    const d = pts[i].ele - ref;
+    if (d > 6) { up += d; ref = pts[i].ele; } else if (d < -6) { down -= d; ref = pts[i].ele; }
+  }
+  return { up, down };
+}
+
+// ---------- stage planning ----------
+function makeStages(pts, perDayM, restEvery, startDate) {
+  const total = pts[pts.length - 1].d;
+  const n = Math.max(1, Math.round(total / perDayM));
+  const ends = []; let j = 0;
+  for (let k = 1; k <= n; k++) {
+    const target = k * total / n;
+    while (j < pts.length - 1 && pts[j].d < target) j++;
+    ends.push(k === n ? pts.length - 1 : j);
+  }
+  const days = []; let i0 = 0, date = startDate, ride = 0, rideNo = 0;
+  for (let k = 0; k < n; k++) {
+    const i1 = Math.max(ends[k], i0 + 1 <= pts.length - 1 ? i0 + 1 : i0);
+    const c = climb(pts, i0, i1);
+    const segs = []; let a = i0;
+    for (let i = i0 + 1; i <= i1; i++) {
+      if (pts[i].d - pts[a].d >= 1500 || i === i1) { segs.push({ len: pts[i].d - pts[a].d, brg: bearing(pts[a], pts[i]) }); a = i; }
+    }
+    const mid = pts[Math.round((i0 + i1) / 2)];
+    days.push({ type: 'ride', n: ++rideNo, i0, i1, date, dist: pts[i1].d - pts[i0].d, up: c.up, down: c.down, segs, mid, from: pts[i0], to: pts[i1] });
+    date = addDays(date, 1); i0 = i1; ride++;
+    if (restEvery > 0 && ride % restEvery === 0 && k < n - 1) {
+      days.push({ type: 'rest', date, at: pts[i1], prev: days[days.length - 1] }); date = addDays(date, 1);
+    }
+  }
+  return days;
+}
+
+// ---------- weather ----------
+const VARS = 'temperature_2m_max,temperature_2m_min,apparent_temperature_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant,daylight_duration';
+async function fetchDaily(base, locs, start, end) {
+  const out = [];
+  for (let i = 0; i < locs.length; i += 40) {
+    const ch = locs.slice(i, i + 40);
+    const url = `${base}?latitude=${ch.map(c => c.lat.toFixed(3)).join(',')}&longitude=${ch.map(c => c.lon.toFixed(3)).join(',')}&start_date=${start}&end_date=${end}&daily=${VARS}&wind_speed_unit=kmh&timezone=auto`;
+    let r;
+    for (let t = 0; t < 3; t++) { r = await fetch(url); if (r.ok) break; await sleep(1500); }
+    if (!r.ok) throw new Error('weather ' + r.status);
+    const j = await r.json(); out.push(...(Array.isArray(j) ? j : [j]));
+  }
+  return out;
+}
+function rows(resp) {
+  const d = resp.daily; return d.time.map((t, i) => ({
+    t, tmax: d.temperature_2m_max[i], tmin: d.temperature_2m_min[i], app: d.apparent_temperature_max[i], p: d.precipitation_sum[i],
+    ws: d.wind_speed_10m_max[i], wd: d.wind_direction_10m_dominant[i], dl: d.daylight_duration[i]
+  }));
+}
+function aggregate(samples, src) {
+  const s = samples.filter(x => x.tmax != null && x.p != null && x.ws != null); if (!s.length) return null;
+  const avg = k => s.reduce((a, x) => a + (x[k] ?? 0), 0) / s.length;
+  let sx = 0, sy = 0; s.forEach(x => { sx += x.ws * Math.sin(rad(x.wd ?? 0)); sy += x.ws * Math.cos(rad(x.wd ?? 0)); });
+  return { src, n: s.length, tmax: avg('tmax'), tmin: avg('tmin'), app: avg('app'), p: avg('p'), wetP: s.filter(x => x.p >= 1).length / s.length,
+    ws: avg('ws'), wd: (Math.atan2(sx, sy) * 180 / Math.PI + 360) % 360, dl: avg('dl') / 3600 };
+}
+async function loadWeather(days) {
+  const todayD = parseD(iso(new Date())), rides = days.filter(d => d.type === 'ride');
+  const actual = [], fc = [], clim = [];
+  rides.forEach(d => { const diff = (d.date - todayD) / 864e5; (diff < -6 ? actual : diff <= 15 ? fc : clim).push(d); });
+  const range = (arr, pad = 0) => [iso(addDays(new Date(Math.min(...arr.map(d => d.date))), -pad)), iso(addDays(new Date(Math.max(...arr.map(d => d.date))), pad))];
+  const exact = async (arr, base, src) => {
+    if (!arr.length) return; const [a, b] = range(arr);
+    const res = await fetchDaily(base, arr.map(d => d.mid), a, b);
+    arr.forEach((d, i) => { d.w = aggregate(rows(res[i]).filter(r => r.t === iso(d.date)), src); });
+  };
+  await exact(actual, 'https://archive-api.open-meteo.com/v1/archive', 'recorded');
+  await exact(fc, 'https://api.open-meteo.com/v1/forecast', 'forecast');
+  if (clim.length) {
+    const perYear = await Promise.all([1, 2, 3].map(async y => {
+      const shifted = clim.map(d => ({ ...d, date: shiftY(d.date, -y) }));
+      const [a, b] = range(shifted, 2);
+      const res = await fetchDaily('https://archive-api.open-meteo.com/v1/archive', clim.map(d => d.mid), a, b);
+      return { shifted, res };
+    }));
+    clim.forEach((d, i) => {
+      const samples = [];
+      perYear.forEach(({ shifted, res }) => {
+        const c = parseD(iso(shifted[i].date)).getTime();
+        rows(res[i]).forEach(r => { if (Math.abs(parseD(r.t) - c) <= 2 * 864e5) samples.push(r); });
+      });
+      d.w = aggregate(samples, '3-yr avg');
+    });
+  }
+}
+
+// ---------- ride time & comfort ----------
+function derive(d, speedKmh) {
+  const w = d.w; d.hw = 0;
+  if (w) {
+    const typical = w.ws * 0.6;
+    const f = d.segs.reduce((a, s) => a + s.len * Math.cos(rad(w.wd - s.brg)), 0) / (d.dist || 1);
+    d.hw = typical * f; // +ve = headwind (km/h)
+  }
+  const eff = Math.min(1.3 * speedKmh, Math.max(0.5 * speedKmh, speedKmh - 0.4 * d.hw));
+  d.hours = d.dist / 1000 / eff + d.up / 600;
+  const pen = { temp: 0, rain: 0, wind: 0, climb: Math.min(20, d.up / 100 * 1.5), daylight: 0 };
+  if (w) {
+    const hot = Math.max(w.tmax, w.app);
+    pen.temp = Math.min(40, Math.max(0, hot - 24) * 3) + Math.min(40, Math.max(0, 14 - w.tmax) * 2.5) + Math.min(20, Math.max(0, 3 - w.tmin) * 2);
+    pen.temp = Math.min(45, pen.temp);
+    pen.rain = Math.min(35, w.p * 3 + (w.src === '3-yr avg' ? w.wetP * 8 : 0));
+    pen.wind = Math.min(25, Math.max(0, d.hw - 8) * 1.5) + Math.min(10, Math.max(0, w.ws * 0.6 - 25) * 0.5);
+    pen.daylight = Math.min(20, Math.max(0, d.hours - (w.dl - 1)) * 8);
+  }
+  d.pen = pen;
+  d.score = Math.round(Math.max(0, Math.min(100, 100 - Object.values(pen).reduce((a, b) => a + b, 0))));
+}
+const scoreColor = s => s >= 80 ? '#2e7d32' : s >= 65 ? '#7cb342' : s >= 50 ? '#d99a00' : s >= 35 ? '#ef6c00' : '#c62828';
+const scoreLabel = s => s >= 80 ? 'Excellent' : s >= 65 ? 'Good' : s >= 50 ? 'Fair' : s >= 35 ? 'Rough' : 'Brutal';
+const pill = s => `<span class="pill" style="background:${scoreColor(s)}">${s}</span>`;
+
+// ---------- GPX / ZIP ----------
+function thin(pts, max = 4000) { if (pts.length <= max) return pts; const k = Math.ceil(pts.length / max); return pts.filter((_, i) => i % k === 0 || i === pts.length - 1); }
+function gpx(name, pts, wpts) {
+  const t = thin(pts);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Bikepacking Planner" xmlns="http://www.topografix.com/GPX/1/1">
+<metadata><name>${esc(name)}</name></metadata>
+${wpts.map(w => `<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><ele>${w.ele.toFixed(1)}</ele><name>${esc(w.name)}</name></wpt>`).join('\n')}
+<trk><name>${esc(name)}</name><trkseg>
+${t.map(p => `<trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><ele>${p.ele.toFixed(1)}</ele></trkpt>`).join('\n')}
+</trkseg></trk></gpx>`;
+}
+function dayGpx(d) {
+  const label = dayLabel(d);
+  return { name: `day${String(d.n).padStart(2, '0')}_${iso(d.date)}_${slug(d.fromName)}-to-${slug(d.toName)}.gpx`,
+    text: gpx(label, plan.pts.slice(d.i0, d.i1 + 1), [{ ...d.from, name: 'Day ' + d.n + ' start' }, { ...d.to, name: 'Day ' + d.n + ' end: ' + d.toName }]) };
+}
+const dayLabel = d => `Day ${d.n} ${iso(d.date)}: ${d.fromName} → ${d.toName}`;
+const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function zip(files) { // store-only zip
+  const enc = new TextEncoder(), chunks = [], central = []; let off = 0;
+  const u16 = n => [n & 255, n >> 8 & 255], u32 = n => [n & 255, n >> 8 & 255, n >> 16 & 255, n >>> 24];
+  for (const f of files) {
+    const nm = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    const common = [...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nm.length), ...u16(0)];
+    chunks.push(new Uint8Array([0x50, 0x4b, 3, 4, ...common]), nm, data);
+    central.push(new Uint8Array([0x50, 0x4b, 1, 2, ...u16(20), ...common, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), nm);
+    off += 30 + nm.length + data.length;
+  }
+  const csize = central.reduce((a, b) => a + b.length, 0);
+  return new Blob([...chunks, ...central, new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...u16(files.length), ...u16(files.length), ...u32(csize), ...u32(off), 0, 0])], { type: 'application/zip' });
+}
+function download(name, blobOrText, type = 'application/gpx+xml') {
+  const b = blobOrText instanceof Blob ? blobOrText : new Blob([blobOrText], { type });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---------- reverse geocode (lazy, cached, 1 req/s per Nominatim policy) ----------
+const rgCache = JSON.parse(localStorage.getItem('rg') || '{}');
+async function placeName(p) {
+  const key = p.lat.toFixed(2) + ',' + p.lon.toFixed(2);
+  if (rgCache[key]) return rgCache[key];
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&lat=${p.lat}&lon=${p.lon}`);
+    const j = await r.json(), a = j.address || {};
+    const n = a.city || a.town || a.village || a.hamlet || a.suburb || a.neighbourhood || a.road || a.county || (j.display_name || '').split(',')[0] || key;
+    rgCache[key] = n + (a['ISO3166-2-lvl4'] ? ', ' + a['ISO3166-2-lvl4'].split('-').pop() : a.state ? ', ' + a.state : '');
+  } catch { return null; }
+  localStorage.setItem('rg', JSON.stringify(rgCache));
+  await sleep(1100); return rgCache[key];
+}
+async function nameStages(thisPlan) {
+  for (const d of thisPlan.days.filter(x => x.type === 'ride')) {
+    if (plan !== thisPlan) return;
+    const n = await placeName(d.to); if (n && plan === thisPlan) { d.toName = n; renderTable(); }
+  }
+  if (plan === thisPlan) { thisPlan.days.forEach((d, i, a) => { if (d.type === 'ride') d.fromName = d.n === 1 ? thisPlan.startName : a.filter(x => x.type === 'ride' && x.n === d.n - 1)[0].toName; }); renderTable(); }
+}
+
+// ---------- rendering ----------
+function renderAll() {
+  const rides = plan.days.filter(d => d.type === 'ride'), restN = plan.days.length - rides.length;
+  const total = plan.pts[plan.pts.length - 1].d, up = rides.reduce((a, d) => a + d.up, 0);
+  const comfort = Math.round(rides.reduce((a, d) => a + d.score, 0) / rides.length);
+  const delay = rides.reduce((a, d) => a + (d.score < 30 ? 0.5 : d.score < 45 ? 0.2 : 0), 0);
+  const planned = plan.days[plan.days.length - 1].date, likely = addDays(planned, Math.ceil(delay));
+  const hours = rides.reduce((a, d) => a + d.hours, 0);
+  plan.stats = { total, up, comfort, planned, likely };
+  $('#tiles').innerHTML = [
+    ['Total distance', dist(total), rides.length + ' riding days · avg ' + dist(total / rides.length) + '/day'],
+    ['Total climbing', elev(up), 'avg ' + elev(up / rides.length) + '/day'],
+    ['Comfort index', `<span style="color:${scoreColor(comfort)}">${comfort}/100</span>`, scoreLabel(comfort) + ' overall'],
+    ['Planned finish', fmtShort(planned), restN + ' rest day' + (restN === 1 ? '' : 's') + ' included'],
+    ['Likely finish', fmtShort(likely), delay ? '+' + Math.ceil(delay) + ' day weather buffer' : 'no weather delays expected'],
+    ['Saddle time', hrs(hours), 'avg ' + hrs(hours / rides.length) + '/day'],
+    ['Unpaved', plan.unpaved == null ? '—' : Math.round(plan.unpaved * 100) + '%', 'estimated from OSM tags']
+  ].map(([a, b, c]) => `<div class="tile"><span>${a}</span><b>${b}</b><small>${c}</small></div>`).join('');
+  $('#method').innerHTML = `<b>How it's computed.</b> Comfort starts at 100 per day and loses points for heat (&gt;75°F) / cold (&lt;57°F or frost), rain amount and wet-day odds, headwind (vs the route's actual bearing) and gusts, climbing, and riding after dark (ride time vs daylight). Likely finish adds ½ day for each day scoring &lt;30 and ⅕ day for each &lt;45 (you'd probably wait out or shorten those). Dates beyond the 16-day forecast use the 3-year average for the same dates, so treat them as climatology, not a forecast.`;
+  renderMap(); renderElev(); renderTable();
+  $('#uploadHint').innerHTML = 'Garmin / RideWithGPS don’t offer free public upload APIs, so: download the GPX (or ZIP) then use <a href="https://connect.garmin.com/modern/import-data" target="_blank">Garmin Connect → Import</a> or <a href="https://ridewithgps.com/routes/new" target="_blank">RideWithGPS → Import</a>. On a phone, the <b>Share</b> button sends the GPX straight to the Garmin Connect / RideWithGPS app.';
+}
+function renderTable() {
+  const h = `<tr><th>Day</th><th>Date</th><th>Route</th><th>Dist</th><th>Climb</th><th>Ride</th><th>Weather</th><th>Wind</th><th>Comfort</th><th></th></tr>`;
+  const canShare = !!navigator.canShare;
+  $('#days').innerHTML = h + plan.days.map((d, idx) => {
+    if (d.type === 'rest') return `<tr class="rest"><td>—</td><td>${fmtShort(d.date)}</td><td colspan="8">Rest day${d.prev && d.prev.toName && !/ end$/.test(d.prev.toName) ? ' in ' + esc(d.prev.toName) : ''}</td></tr>`;
+    const w = d.w;
+    const wx = w ? `${temp(w.tmax)}/${temp(w.tmin)} · ${rain(w.p)}${w.src === '3-yr avg' ? ' (' + Math.round(w.wetP * 100) + '% wet)' : ''}` : 'n/a';
+    const wd = w ? `${wind(w.ws * 0.6)} ${d.hw > 3 ? 'head ' + wind(d.hw) : d.hw < -3 ? 'tail ' + wind(-d.hw) : 'cross'}` : '';
+    return `<tr class="ride" data-i="${idx}"><td><span class="sw" style="background:${dayColor(d.n)}"></span>${d.n}</td><td>${fmtShort(d.date)}</td>
+      <td>${esc(d.fromName)} → ${esc(d.toName)}</td><td>${dist(d.dist)}</td><td>${elev(d.up)}</td><td>${hrs(d.hours)}</td>
+      <td title="${w ? w.src : ''}">${wx}</td><td>${wd}</td>
+      <td><span class="bar" style="width:${d.score * .6}px;background:${scoreColor(d.score)}"></span>${pill(d.score)}</td>
+      <td class="acts"><button type="button" data-gpx="${idx}">GPX</button>${canShare ? `<button type="button" data-share="${idx}">Share</button>` : ''}<a href="https://connect.garmin.com/modern/import-data" target="_blank" title="Open Garmin Connect import">Garmin</a><a href="https://ridewithgps.com/routes/new" target="_blank" title="Open RideWithGPS import">RWGPS</a></td></tr>`;
+  }).join('');
+}
+function renderMap() {
+  if (!map) {
+    map = L.map('map');
+    const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+    const cyc = L.tileLayer('https://{s}.tile-cyclosm.org/cyclosm/{z}/{x}/{y}.png', { maxZoom: 20, attribution: '© OpenStreetMap, CyclOSM' });
+    cyc.addTo(map); L.control.layers({ CyclOSM: cyc, OpenStreetMap: osm }).addTo(map);
+    map.on('click', e => { const s = $('#start'), en = $('#end'), v = e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4); if (!s.value) s.value = v; else if (!en.value) en.value = v; });
+  }
+  layers.forEach(l => l.remove()); layers = [];
+  plan.days.filter(d => d.type === 'ride').forEach(d => {
+    const line = L.polyline(thin(plan.pts.slice(d.i0, d.i1 + 1), 800).map(p => [p.lat, p.lon]), { color: dayColor(d.n), weight: 5, opacity: .85 })
+      .bindTooltip(`Day ${d.n} · ${fmtShort(d.date)} · ${dist(d.dist)} · comfort ${d.score}`).addTo(map);
+    d.line = line; layers.push(line);
+    layers.push(L.circleMarker([d.to.lat, d.to.lon], { radius: 9, color: '#fff', weight: 2, fillColor: dayColor(d.n), fillOpacity: 1 })
+      .bindTooltip(String(d.n), { permanent: true, direction: 'center', className: 'dn' }).addTo(map));
+  });
+  const s = plan.pts[0], e = plan.pts[plan.pts.length - 1];
+  layers.push(L.marker([s.lat, s.lon]).bindPopup('Start').addTo(map), L.marker([e.lat, e.lon]).bindPopup('Finish').addTo(map));
+  map.fitBounds(L.latLngBounds(plan.pts.filter((_, i) => i % 20 === 0).map(p => [p.lat, p.lon])), { padding: [20, 20] });
+  setTimeout(() => map.invalidateSize(), 50);
+}
+function renderElev() {
+  const svg = $('#elev'), W = 1000, H = 150, pts = plan.pts, total = pts[pts.length - 1].d;
+  const els = pts.map(p => p.ele), lo = Math.min(...els), hi = Math.max(...els), span = Math.max(hi - lo, 50);
+  const step = Math.max(1, Math.floor(pts.length / 800)), x = p => p.d / total * W, y = p => H - 14 - (p.ele - lo) / span * (H - 30);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  let bands = '';
+  plan.days.filter(d => d.type === 'ride').forEach(d => {
+    const seg = pts.slice(d.i0, d.i1 + 1).filter((_, i) => i % step === 0 || i === 0);
+    bands += `<path d="M${x(seg[0])},${H - 14} ${seg.map(p => `L${x(p)},${y(p)}`).join(' ')} L${x(seg[seg.length - 1])},${H - 14}Z" fill="${dayColor(d.n)}" opacity=".55"/>
+      <line x1="${x(d.to)}" x2="${x(d.to)}" y1="0" y2="${H - 14}" stroke="#999" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>`;
+  });
+  svg.innerHTML = bands + `<text x="4" y="12" font-size="11" fill="#666">${elev(hi)}</text><text x="4" y="${H - 16}" font-size="11" fill="#666">${elev(lo)}</text>`;
+  svg.onmousemove = e => {
+    const r = svg.getBoundingClientRect(), target = (e.clientX - r.left) / r.width * total;
+    const p = pts.reduce((b, q) => Math.abs(q.d - target) < Math.abs(b.d - target) ? q : b, pts[0]);
+    if (!hoverMarker) hoverMarker = L.circleMarker([p.lat, p.lon], { radius: 7, color: '#000', fillColor: '#ff0', fillOpacity: 1 }).addTo(map);
+    hoverMarker.setLatLng([p.lat, p.lon]); svg.setAttribute('data-tip', dist(p.d) + ' · ' + elev(p.ele)); svg.parentElement.title = dist(p.d) + ' · ' + elev(p.ele);
+  };
+}
+
+// ---------- events ----------
+$('#days').addEventListener('click', async e => {
+  const t = e.target.closest('button[data-gpx],button[data-share],tr.ride');
+  if (!t) return;
+  if (t.dataset.gpx != null) { const g = dayGpx(plan.days[+t.dataset.gpx]); return download(g.name, g.text); }
+  if (t.dataset.share != null) {
+    const g = dayGpx(plan.days[+t.dataset.share]), f = new File([g.text], g.name, { type: 'application/gpx+xml' });
+    try { if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: g.name }); else download(g.name, g.text); } catch { /* cancelled */ }
+    return;
+  }
+  const d = plan.days[+t.dataset.i]; document.querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel')); t.classList.add('sel');
+  map.fitBounds(d.line.getBounds(), { padding: [30, 30] }); d.line.openTooltip(); window.scrollTo({ top: $('#map').offsetTop - 60, behavior: 'smooth' });
+});
+$('#dlAll').onclick = () => download('full-trip.gpx', gpx(`${plan.startName} to ${plan.endName}`, plan.pts, [{ ...plan.pts[0], name: 'Start' }, { ...plan.pts[plan.pts.length - 1], name: 'Finish' }, ...plan.days.filter(d => d.type === 'ride').map(d => ({ ...d.to, name: `Day ${d.n} end: ${d.toName}` }))]));
+$('#dlZip').onclick = () => download('bikepacking-days.zip', zip(plan.days.filter(d => d.type === 'ride').map(dayGpx)));
+
+function applyUnits() {
+  const mi = $('#units').value === 'mi', old = U; U = mi ? 'mi' : 'km';
+  document.querySelectorAll('.u-d').forEach(e => e.textContent = U); document.querySelectorAll('.u-s').forEach(e => e.textContent = mi ? 'mph' : 'km/h');
+  if (old !== U) { // convert the numeric fields in place
+    const k = mi ? 1 / 1.609344 : 1.609344; ['perday', 'speed'].forEach(id => { const el = $('#' + id); el.value = Math.round(el.value * k * 2) / 2; });
+  }
+  if (plan && !$('#out').hidden) renderAll();
+}
+$('#units').onchange = applyUnits;
+
+$('#f').addEventListener('submit', async ev => {
+  ev.preventDefault(); const btn = $('#go'); btn.disabled = true;
+  try {
+    const kmPerUnit = U === 'mi' ? 1.609344 : 1;
+    const perDayM = +$('#perday').value * kmPerUnit * 1000, speed = +$('#speed').value * kmPerUnit, restEvery = +$('#restEvery').value || 0;
+    status('Finding places…');
+    const s = await geocode($('#start').value), e = await geocode($('#end').value);
+    const vias = []; for (const v of $('#via').value.split('\n').map(x => x.trim()).filter(Boolean)) { vias.push(await geocode(v)); await sleep(1100); }
+    status('Routing (can take 10–30 s for long trips)…');
+    const j = await route([s, ...vias, e], $('#profile').value);
+    const f = j.features[0], pts = buildPoints(f.geometry.coordinates);
+    const days = makeStages(pts, perDayM, restEvery, parseD($('#date').value));
+    days.forEach(d => { if (d.type === 'ride') { d.fromName = d.n === 1 ? s.name : `Day ${d.n - 1} end`; d.toName = d.n === days.filter(x => x.type === 'ride').length ? e.name : `Day ${d.n} end`; } });
+    plan = { pts, days, startName: s.name, endName: e.name, unpaved: surfaceUnpaved(f.properties.messages) };
+    status('Fetching weather…');
+    try { await loadWeather(days); } catch (err) { status('Weather unavailable (' + err.message + ') — comfort uses terrain only.', true); await sleep(1500); }
+    days.filter(d => d.type === 'ride').forEach(d => derive(d, speed));
+    $('#out').hidden = false; renderAll();
+    status('Done. Naming stage towns in the background…');
+    localStorage.setItem('form', JSON.stringify(Object.fromEntries(['start', 'end', 'via', 'date', 'units', 'perday', 'restEvery', 'speed', 'profile'].map(i => [i, $('#' + i).value]))));
+    nameStages(plan).then(() => status('Done.'));
+  } catch (err) { status(err.message, true); console.error(err); }
+  btn.disabled = false;
+});
+
+// restore form
+(() => {
+  const saved = JSON.parse(localStorage.getItem('form') || 'null');
+  if (saved) Object.entries(saved).forEach(([k, v]) => { if ($('#' + k)) $('#' + k).value = v; });
+  else $('#date').value = iso(addDays(new Date(), 30));
+  U = $('#units').value === 'mi' ? 'mi' : 'km';
+  document.querySelectorAll('.u-d').forEach(e => e.textContent = U); document.querySelectorAll('.u-s').forEach(e => e.textContent = U === 'mi' ? 'mph' : 'km/h');
+})();
+</script>
+<style>.dn{background:none;border:none;box-shadow:none;color:#fff;font-weight:700;font-size:11px}.dn:before{display:none}</style>
+</body>
+</html>
