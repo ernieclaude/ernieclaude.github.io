@@ -13,8 +13,10 @@
 body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 header{padding:12px 20px;background:var(--accent);color:#fff;display:flex;gap:12px;align-items:baseline}
 header h1{margin:0;font-size:18px}header small{opacity:.8}
-main{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px;max-width:1500px;margin:auto}
-@media(max-width:900px){main{grid-template-columns:1fr}}
+@media(max-width:600px){header{flex-wrap:wrap;gap:2px 12px}header small:not(#build){display:none}header #build{margin-left:0!important;font-size:11px}}
+main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;padding:16px;max-width:1500px;margin:auto}
+main>*,.stack>*{min-width:0}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 form label{display:block;font-size:12px;color:var(--mute);margin:10px 0 3px}
 form input,form select,form textarea{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--card);color:var(--ink)}
@@ -106,7 +108,7 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;paddi
 <div id="toast"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = 'b8bbabd 2026-12-06 19:04Z', BUILD_TS = 1796583867; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = 'f5b4751 2026-12-06 19:25Z', BUILD_TS = 1796585151; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 const ago = sec => {
   const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
