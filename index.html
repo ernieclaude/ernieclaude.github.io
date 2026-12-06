@@ -76,8 +76,8 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;paddi
   </div>
   <div class="row">
     <div><label>Moving speed (<span class="u-s">mph</span>)</label><input id="speed" type="number" min="3" step="0.5" value="10"></div>
-    <div><label>Routing profile</label>
-      <select id="profile"><option value="trekking">Touring (trekking)</option><option value="fastbike">Road (fastbike)</option><option value="gravel">Gravel</option><option value="mtb">MTB</option></select></div>
+    <div><label>Route style</label>
+      <select id="profile"><option value="trekking">Balanced (touring)</option><option value="fastbike">Fastest (road)</option><option value="safety">Quiet roads (safest)</option><option value="gravel">Gravel</option><option value="mtb">MTB</option></select></div>
   </div>
   <button type="submit" id="go">Plan trip</button><div id="bar"></div>
   <div id="status"></div>
@@ -108,7 +108,7 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;paddi
 <div id="toast"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = 'f5b4751 2026-12-06 19:25Z', BUILD_TS = 1796585151; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = '9ec3b29 2026-12-06 22:35Z', BUILD_TS = 1796596558; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 const ago = sec => {
   const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
