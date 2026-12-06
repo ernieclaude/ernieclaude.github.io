@@ -81,6 +81,8 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
   <div class="card">
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
       <b style="flex:1">Day by day</b>
+      <button type="button" class="ghost" id="shortLink" title="Stores the plan on a tiny Cloudflare Worker and copies a ~40-character link">Copy short link</button>
+      <button type="button" class="ghost" id="fullLink" title="Self-contained link, no server involved">Copy full link</button>
       <button type="button" class="ghost" id="dlAll">Full trip GPX</button>
       <button type="button" id="dlZip">All days (ZIP of GPX)</button>
     </div>
@@ -93,7 +95,7 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = '05d8bfa 2026-12-06 17:40Z', BUILD_TS = 1796578810; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
+const BUILD = 'daa2c4c 2026-12-06 18:29Z', BUILD_TS = 1796581790; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 const ago = sec => {
   const u = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
@@ -136,6 +138,7 @@ const rain = mm => U === 'mi' ? (mm / 25.4).toFixed(2) + ' in' : mm.toFixed(1) +
 const hrs = h => Math.floor(h) + 'h' + String(Math.round((h % 1) * 60)).padStart(2, '0');
 const dayColor = k => `hsl(${(k * 47) % 360},68%,42%)`;
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+const SNAP_API = 'https://bikepack-snaps.ernieclaude.workers.dev/';
 let snapNote = '';
 function status(msg, err) { const s = $('#status'); s.textContent = (snapNote ? snapNote + '\n' : '') + msg; s.className = err ? 'err' : ''; }
 
@@ -606,16 +609,35 @@ async function runPlan() {
   } catch (err) { status(err.message, true); console.error(err); }
   btn.disabled = false;
 }
+async function copyLink(text, what) {
+  try { await navigator.clipboard.writeText(text); status(`${what} copied (${text.length} characters).`); }
+  catch { prompt(`Copy this ${what.toLowerCase()}:`, text); }
+}
+$('#fullLink').onclick = async () => { await buildZ(); writeHash(); copyLink(location.href, 'Full link'); };
+$('#shortLink').onclick = async () => {
+  try {
+    await buildZ(); writeHash(); status('Saving short link…');
+    const r = await fetch(SNAP_API, { method: 'POST', body: location.hash.slice(1) });
+    if (!r.ok) throw new Error(await r.text());
+    copyLink(`${location.origin}${location.pathname}#id=${await r.text()}` + (BUILD_TS ? `&mv=${BUILD_TS}` : ''), 'Short link');
+  } catch (e) { status('Short link failed (' + e.message + '). Use "Copy full link" instead.', true); }
+};
 $('#f').addEventListener('submit', ev => { ev.preventDefault(); runPlan(); });
 $('#f').addEventListener('input', writeHash);
 $('#f').addEventListener('change', writeHash); // fires after the units handler has converted the numbers
 
 async function startup() {
-  const p = new URLSearchParams(location.hash.slice(1)), mv = +p.get('mv') || 0;
+  let p = new URLSearchParams(location.hash.slice(1)); const mv = +p.get('mv') || 0;
   if (mv > BUILD_TS) { // this page is older than the one that made the link
     const tried = sessionStorage.getItem('mvTry') === String(mv);
     if (!tried) { sessionStorage.setItem('mvTry', mv); location.replace(location.pathname + '?r=' + mv + location.hash); return; } // new URL = bypasses the cached copy
     $('#stale').hidden = false; $('#stale').textContent = `This link was made by a newer build (${mv}) than this page (${BUILD_TS}). Refresh didn't help — the deploy may still be propagating; reload in a minute.`;
+  }
+  if (p.has('id') && !p.has('start')) { // short link: swap the id for the full stored hash, then carry on as usual
+    try {
+      const r = await fetch(SNAP_API + p.get('id')); if (!r.ok) throw new Error(r.status === 404 ? 'unknown short link' : 'HTTP ' + r.status);
+      const t = await r.text(); history.replaceState(null, '', '#' + t); p = new URLSearchParams(t);
+    } catch (e) { status('Could not load short link: ' + e.message, true); return; }
   }
   if (p.has('start') && p.has('end')) {
     FIELDS.forEach(k => { if (p.has(k) && $('#' + k)) $('#' + k).value = p.get(k); });

@@ -1,0 +1,8 @@
+# Written by Claude (see index.js). KV namespace id is created via wrangler kv:namespace create.
+name = "bikepack-snaps"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "SNAPS"
+id = "97f14a2d04984fb2b4c1c0cda9c603a6"
