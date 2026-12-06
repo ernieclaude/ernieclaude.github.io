@@ -45,6 +45,7 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 </head>
 <body>
 <header><h1>🚲 Bikepacking Trip Planner</h1><small>BRouter · Open-Meteo · OpenStreetMap — all free, no keys</small><small id="build" style="margin-left:auto" title="content hash + deploy time"></small></header>
+<div id="stale" hidden style="background:#b3261e;color:#fff;padding:8px 20px"></div>
 <main>
 <aside class="card">
 <form id="f">
@@ -92,7 +93,7 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = '2919d2c 2026-12-06 17:29Z';
+const BUILD = '8540254 2026-12-06 17:34Z', BUILD_TS = 1796578449; // BUILD_TS = unix seconds of the deploy; stamped by deploy.sh
 const $ = s => document.querySelector(s);
 $('#build').textContent = 'build ' + BUILD;
 const MI = 1609.344, FT = 3.28084;
@@ -475,6 +476,7 @@ const routeKey = () => fnv(JSON.stringify([$('#start').value.trim(), $('#end').v
 const wxKey = () => fnv(routeKey() + JSON.stringify([perDayMeters(), +$('#restEvery').value || 0, $('#date').value]));
 function writeHash() {
   const p = new URLSearchParams(Object.fromEntries(FIELDS.map(i => [i, $('#' + i).value])));
+  if (BUILD_TS) p.set('mv', BUILD_TS); // minimum version: a recipient on an older build refreshes before reading this link
   if (cache.z && cache.zrk === routeKey()) p.set('z', cache.z);
   history.replaceState(null, '', '#' + p);
 }
@@ -600,7 +602,12 @@ $('#f').addEventListener('input', writeHash);
 $('#f').addEventListener('change', writeHash); // fires after the units handler has converted the numbers
 
 async function startup() {
-  const p = new URLSearchParams(location.hash.slice(1));
+  const p = new URLSearchParams(location.hash.slice(1)), mv = +p.get('mv') || 0;
+  if (mv > BUILD_TS) { // this page is older than the one that made the link
+    const tried = sessionStorage.getItem('mvTry') === String(mv);
+    if (!tried) { sessionStorage.setItem('mvTry', mv); location.replace(location.pathname + '?r=' + mv + location.hash); return; } // new URL = bypasses the cached copy
+    $('#stale').hidden = false; $('#stale').textContent = `This link was made by a newer build (${mv}) than this page (${BUILD_TS}). Refresh didn't help — the deploy may still be propagating; reload in a minute.`;
+  }
   if (p.has('start') && p.has('end')) {
     FIELDS.forEach(k => { if (p.has(k) && $('#' + k)) $('#' + k).value = p.get(k); });
     setUnitsUI();
