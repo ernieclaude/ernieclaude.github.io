@@ -44,7 +44,7 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 </style>
 </head>
 <body>
-<header><h1>🚲 Bikepacking Trip Planner</h1><small>BRouter · Open-Meteo · OpenStreetMap — all free, no keys</small></header>
+<header><h1>🚲 Bikepacking Trip Planner</h1><small>BRouter · Open-Meteo · OpenStreetMap — all free, no keys</small><small id="build" style="margin-left:auto" title="content hash + deploy time"></small></header>
 <main>
 <aside class="card">
 <form id="f">
@@ -92,7 +92,9 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
+const BUILD = 'b3ad3d6 2026-12-06 16:15Z';
 const $ = s => document.querySelector(s);
+$('#build').textContent = 'build ' + BUILD;
 const MI = 1609.344, FT = 3.28084;
 let U = 'mi', plan = null, map, layers = [], hoverMarker;
 
@@ -179,7 +181,7 @@ function climb(pts, i0, i1) {
 }
 
 // ---------- stage planning ----------
-function makeStages(pts, perDayM, restEvery, startDate) {
+function makeStages(pts, perDayM, restEvery, startDate, cr = 1) {
   const total = pts[pts.length - 1].d;
   const n = Math.max(1, Math.round(total / perDayM));
   const ends = []; let j = 0;
@@ -191,7 +193,7 @@ function makeStages(pts, perDayM, restEvery, startDate) {
   const days = []; let i0 = 0, date = startDate, ride = 0, rideNo = 0;
   for (let k = 0; k < n; k++) {
     const i1 = Math.max(ends[k], i0 + 1 <= pts.length - 1 ? i0 + 1 : i0);
-    const c = climb(pts, i0, i1);
+    const c0 = climb(pts, i0, i1), c = { up: c0.up * cr, down: c0.down * cr };
     const segs = []; let a = i0;
     for (let i = i0 + 1; i <= i1; i++) {
       if (pts[i].d - pts[a].d >= 1500 || i === i1) { segs.push({ len: pts[i].d - pts[a].d, brg: bearing(pts[a], pts[i]) }); a = i; }
@@ -301,10 +303,17 @@ ${wpts.map(w => `<wpt lat="${w.lat.toFixed(6)}" lon="${w.lon.toFixed(6)}"><ele>$
 ${t.map(p => `<trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><ele>${p.ele.toFixed(1)}</ele></trkpt>`).join('\n')}
 </trkseg></trk></gpx>`;
 }
-function dayGpx(d) {
-  const label = dayLabel(d);
+async function dayGpx(d) {
+  const label = dayLabel(d), full = await fullPts(), lo = bisect(full, d.from.d), hi = d.i1 === plan.pts.length - 1 ? full.length - 1 : bisect(full, d.to.d);
   return { name: `day${String(d.n).padStart(2, '0')}_${iso(d.date)}_${slug(d.fromName)}-to-${slug(d.toName)}.gpx`,
-    text: gpx(label, plan.pts.slice(d.i0, d.i1 + 1), [{ ...d.from, name: 'Day ' + d.n + ' start' }, { ...d.to, name: 'Day ' + d.n + ' end: ' + d.toName }]) };
+    text: gpx(label, full.slice(lo, hi + 1), [{ ...d.from, name: 'Day ' + d.n + ' start' }, { ...d.to, name: 'Day ' + d.n + ' end: ' + d.toName }]) };
+}
+const bisect = (pts, d) => { let a = 0, b = pts.length - 1; while (a < b) { const m = (a + b) >> 1; if (pts[m].d < d - 0.5) a = m + 1; else b = m; } return a; };
+// the hash only carries a simplified route; GPX needs full resolution, so re-route lazily when it isn't in memory
+async function fullPts() {
+  if (plan.full) return plan.full;
+  plan.fullP = plan.fullP || route(plan.wp, plan.profile).then(j => (plan.full = buildPoints(j.features[0].geometry.coordinates)));
+  status('Fetching full-resolution route for GPX…'); const f = await plan.fullP; status('Done.'); return f;
 }
 const dayLabel = d => `Day ${d.n} ${iso(d.date)}: ${d.fromName} → ${d.toName}`;
 const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -347,6 +356,7 @@ async function nameStages(thisPlan) {
     const n = await placeName(d.to); if (n && plan === thisPlan) { d.toName = n; renderTable(); }
   }
   if (plan === thisPlan) { thisPlan.days.forEach((d, i, a) => { if (d.type === 'ride') d.fromName = d.n === 1 ? thisPlan.startName : a.filter(x => x.type === 'ride' && x.n === d.n - 1)[0].toName; }); renderTable(); }
+  return plan === thisPlan && thisPlan.days.every(d => d.type !== 'ride' || !/^Day \d+ end$/.test(d.toName));
 }
 
 // ---------- rendering ----------
@@ -390,8 +400,8 @@ function renderMap() {
   if (!map) {
     map = L.map('map');
     const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-    const cyc = L.tileLayer('https://{s}.tile-cyclosm.org/cyclosm/{z}/{x}/{y}.png', { maxZoom: 20, attribution: '© OpenStreetMap, CyclOSM' });
-    cyc.addTo(map); L.control.layers({ CyclOSM: cyc, OpenStreetMap: osm }).addTo(map);
+    const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap' });
+    osm.addTo(map); L.control.layers({ OpenStreetMap: osm, OpenTopoMap: topo }).addTo(map);
     map.on('click', e => { const s = $('#start'), en = $('#end'), v = e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4); if (!s.value) s.value = v; else if (!en.value) en.value = v; });
   }
   layers.forEach(l => l.remove()); layers = [];
@@ -431,17 +441,17 @@ function renderElev() {
 $('#days').addEventListener('click', async e => {
   const t = e.target.closest('button[data-gpx],button[data-share],tr.ride');
   if (!t) return;
-  if (t.dataset.gpx != null) { const g = dayGpx(plan.days[+t.dataset.gpx]); return download(g.name, g.text); }
+  if (t.dataset.gpx != null) { const g = await dayGpx(plan.days[+t.dataset.gpx]); return download(g.name, g.text); }
   if (t.dataset.share != null) {
-    const g = dayGpx(plan.days[+t.dataset.share]), f = new File([g.text], g.name, { type: 'application/gpx+xml' });
+    const g = await dayGpx(plan.days[+t.dataset.share]), f = new File([g.text], g.name, { type: 'application/gpx+xml' });
     try { if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: g.name }); else download(g.name, g.text); } catch { /* cancelled */ }
     return;
   }
   const d = plan.days[+t.dataset.i]; document.querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel')); t.classList.add('sel');
   map.fitBounds(d.line.getBounds(), { padding: [30, 30] }); d.line.openTooltip(); window.scrollTo({ top: $('#map').offsetTop - 60, behavior: 'smooth' });
 });
-$('#dlAll').onclick = () => download('full-trip.gpx', gpx(`${plan.startName} to ${plan.endName}`, plan.pts, [{ ...plan.pts[0], name: 'Start' }, { ...plan.pts[plan.pts.length - 1], name: 'Finish' }, ...plan.days.filter(d => d.type === 'ride').map(d => ({ ...d.to, name: `Day ${d.n} end: ${d.toName}` }))]));
-$('#dlZip').onclick = () => download('bikepacking-days.zip', zip(plan.days.filter(d => d.type === 'ride').map(dayGpx)));
+$('#dlAll').onclick = async () => download('full-trip.gpx', gpx(`${plan.startName} to ${plan.endName}`, await fullPts(), [{ ...plan.pts[0], name: 'Start' }, { ...plan.pts[plan.pts.length - 1], name: 'Finish' }, ...plan.days.filter(d => d.type === 'ride').map(d => ({ ...d.to, name: `Day ${d.n} end: ${d.toName}` }))]));
+$('#dlZip').onclick = async () => download('bikepacking-days.zip', zip(await Promise.all(plan.days.filter(d => d.type === 'ride').map(dayGpx))));
 
 function applyUnits() {
   const mi = $('#units').value === 'mi', old = U; U = mi ? 'mi' : 'km';
@@ -453,39 +463,156 @@ function applyUnits() {
 }
 $('#units').onchange = applyUnits;
 
-$('#f').addEventListener('submit', async ev => {
-  ev.preventDefault(); const btn = $('#go'); btn.disabled = true;
+// ---------- shareable state in the URL hash ----------
+// #start=…&end=…&…&z=<snapshot>. The plain fields are the inputs; z is a deflated snapshot of the expensive outputs
+// (simplified route, weather per day, stage names) so opening a link recomputes nothing and needs no network.
+const FIELDS = ['start', 'end', 'via', 'date', 'units', 'perday', 'restEvery', 'speed', 'profile'];
+let cache = {}; // {rk, route, wk, wx, nm, z, zrk} — reused by "Plan trip" too, so tweaking speed/units never re-fetches
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
+const perDayMeters = () => Math.round(+$('#perday').value * (U === 'mi' ? 1.609344 : 1) * 1000);
+const routeKey = () => fnv(JSON.stringify([$('#start').value.trim(), $('#end').value.trim(), $('#via').value.split('\n').map(x => x.trim()).filter(Boolean), $('#profile').value]));
+const wxKey = () => fnv(routeKey() + JSON.stringify([perDayMeters(), +$('#restEvery').value || 0, $('#date').value]));
+function writeHash() {
+  const p = new URLSearchParams(Object.fromEntries(FIELDS.map(i => [i, $('#' + i).value])));
+  if (cache.z && cache.zrk === routeKey()) p.set('z', cache.z);
+  history.replaceState(null, '', '#' + p);
+}
+const hasZ = typeof CompressionStream !== 'undefined';
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+const deflate = b => pipe(b, new CompressionStream('deflate-raw')), inflate = b => pipe(b, new DecompressionStream('deflate-raw'));
+const b64u = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+// route points: lat/lon at 1e-5° (~1 m) and whole metres, delta + zigzag varint
+function encPts(pts) {
+  const a = []; let pl = 0, po = 0, pe = 0;
+  const put = n => { n = n < 0 ? -2 * n - 1 : 2 * n; while (n >= 128) { a.push(n % 128 + 128); n = Math.floor(n / 128); } a.push(n); };
+  for (const p of pts) { const la = Math.round(p.lat * 1e5), lo = Math.round(p.lon * 1e5), e = Math.round(p.ele); put(la - pl); put(lo - po); put(e - pe); pl = la; po = lo; pe = e; }
+  return a;
+}
+function decPts(b, n) {
+  let i = 0, pl = 0, po = 0, pe = 0; const out = [];
+  const get = () => { let x = 0, m = 1, c; do { c = b[i++]; x += (c & 127) * m; m *= 128; } while (c & 128); return x % 2 ? -(x + 1) / 2 : x / 2; };
+  while (out.length < n) { pl += get(); po += get(); pe += get(); out.push({ lat: pl / 1e5, lon: po / 1e5, ele: pe }); }
+  return out;
+}
+function finalizePts(raw, sc) { // quantize exactly like the codec, rebuild cumulative distance (scaled so total matches the true route)
+  let c = 0; const pts = raw.map(p => ({ lat: Math.round(p.lat * 1e5) / 1e5, lon: Math.round(p.lon * 1e5) / 1e5, ele: Math.round(p.ele), d: 0 }));
+  pts.forEach((p, i) => { if (i) c += hav(pts[i - 1], p) * sc; p.d = c; });
+  return pts;
+}
+function simplify(pts, tol) { // Douglas–Peucker on horizontal offset and elevation error
+  const n = pts.length, k = Math.cos(rad(pts[0].lat)), X = pts.map(p => (p.lon - pts[0].lon) * k * 111320), Y = pts.map(p => (p.lat - pts[0].lat) * 110574), keep = new Uint8Array(n);
+  const vt = Math.max(3, tol / 4); keep[0] = keep[n - 1] = 1; const st = [[0, n - 1]];
+  while (st.length) {
+    const [a, b] = st.pop(); if (b - a < 2) continue;
+    const dx = X[b] - X[a], dy = Y[b] - Y[a], l2 = dx * dx + dy * dy; let worst = 1, wi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const t = l2 ? Math.min(1, Math.max(0, ((X[i] - X[a]) * dx + (Y[i] - Y[a]) * dy) / l2)) : 0;
+      const h = Math.hypot(X[i] - X[a] - t * dx, Y[i] - Y[a] - t * dy), v = Math.abs(pts[i].ele - (pts[a].ele + t * (pts[b].ele - pts[a].ele)));
+      const e = Math.max(h / tol, v / vt); if (e > worst) { worst = e; wi = i; }
+    }
+    if (wi >= 0) { keep[wi] = 1; st.push([a, wi], [wi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+async function simplifyToBudget(full) { // coarsen until the encoded route fits ~6 KB of URL
+  for (let tol = hasZ ? 8 : 15; ; tol *= 1.5) {
+    const raw = simplify(full, tol), bytes = new Uint8Array(encPts(raw));
+    if (!hasZ || tol > 600 || (await deflate(bytes)).length * 4 / 3 <= 6000) {
+      const f1 = finalizePts(raw, 1), sc = Math.round(full[full.length - 1].d / f1[f1.length - 1].d * 1e4) / 1e4, pts = finalizePts(raw, sc);
+      const c1 = climb(full, 0, full.length - 1).up, c2 = climb(pts, 0, pts.length - 1).up; // simplifying smooths away climbing; keep a correction ratio
+      return { pts, bytes, sc, cr: c2 > 0 ? Math.round(c1 / c2 * 1e3) / 1e3 : 1 };
+    }
+  }
+}
+const SRC = ['recorded', 'forecast', '3-yr avg'], rnd = (x, k) => Math.round(x * k) / k;
+const packW = w => w ? [SRC.indexOf(w.src), w.n, rnd(w.tmax, 10), rnd(w.tmin, 10), rnd(w.app, 10), rnd(w.p, 10), rnd(w.wetP, 100), rnd(w.ws, 10), Math.round(w.wd), rnd(w.dl, 100)] : 0;
+const unpackW = a => a ? { src: SRC[a[0]], n: a[1], tmax: a[2], tmin: a[3], app: a[4], p: a[5], wetP: a[6], ws: a[7], wd: a[8], dl: a[9] } : null;
+async function buildZ() {
+  if (!hasZ || !cache.route) return;
+  const R = cache.route, meta = { v: 1, rk: cache.rk, n: R.pts.length, sc: R.sc, cr: R.cr, un: R.un, sn: R.sn, en: R.en, wp: R.wp.map(w => [w.lat, w.lon]) };
+  if (cache.wk && cache.wx) { meta.wk = cache.wk; meta.w = cache.wx; if (cache.nm) meta.nm = cache.nm; }
+  const mb = new TextEncoder().encode(JSON.stringify(meta)), buf = new Uint8Array(4 + mb.length + R.bytes.length);
+  buf[0] = mb.length & 255; buf[1] = mb.length >> 8 & 255; buf[2] = mb.length >> 16 & 255; buf.set(mb, 4); buf.set(R.bytes, 4 + mb.length);
+  cache.z = b64u(await deflate(buf)); cache.zrk = cache.rk;
+}
+async function primeCache(z) {
+  try {
+    const u = await inflate(unb64u(z)), ml = u[0] | u[1] << 8 | u[2] << 16, meta = JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + ml))), bytes = u.slice(4 + ml);
+    if (meta.v !== 1 || meta.rk !== routeKey()) return; // inputs were hand-edited; recompute
+    cache = { rk: meta.rk, z, zrk: meta.rk, route: { pts: finalizePts(decPts(bytes, meta.n), meta.sc), bytes, sc: meta.sc, cr: meta.cr, un: meta.un, sn: meta.sn, en: meta.en, wp: meta.wp.map(([lat, lon]) => ({ lat, lon })) } };
+    if (meta.w && meta.wk) { cache.wk = meta.wk; cache.wx = meta.w; cache.nm = meta.nm; }
+  } catch (e) { console.warn('ignoring bad snapshot', e); }
+}
+
+// ---------- events ----------
+function setUnitsUI() {
+  U = $('#units').value === 'mi' ? 'mi' : 'km';
+  document.querySelectorAll('.u-d').forEach(e => e.textContent = U); document.querySelectorAll('.u-s').forEach(e => e.textContent = U === 'mi' ? 'mph' : 'km/h');
+}
+async function runPlan() {
+  const btn = $('#go'); btn.disabled = true;
   try {
     const kmPerUnit = U === 'mi' ? 1.609344 : 1;
-    const perDayM = +$('#perday').value * kmPerUnit * 1000, speed = +$('#speed').value * kmPerUnit, restEvery = +$('#restEvery').value || 0;
-    status('Finding places…');
-    const s = await geocode($('#start').value), e = await geocode($('#end').value);
-    const vias = []; for (const v of $('#via').value.split('\n').map(x => x.trim()).filter(Boolean)) { vias.push(await geocode(v)); await sleep(1100); }
-    status('Routing (can take 10–30 s for long trips)…');
-    const j = await route([s, ...vias, e], $('#profile').value);
-    const f = j.features[0], pts = buildPoints(f.geometry.coordinates);
-    const days = makeStages(pts, perDayM, restEvery, parseD($('#date').value));
-    days.forEach(d => { if (d.type === 'ride') { d.fromName = d.n === 1 ? s.name : `Day ${d.n - 1} end`; d.toName = d.n === days.filter(x => x.type === 'ride').length ? e.name : `Day ${d.n} end`; } });
-    plan = { pts, days, startName: s.name, endName: e.name, unpaved: surfaceUnpaved(f.properties.messages) };
-    status('Fetching weather…');
-    try { await loadWeather(days); } catch (err) { status('Weather unavailable (' + err.message + ') — comfort uses terrain only.', true); await sleep(1500); }
-    days.filter(d => d.type === 'ride').forEach(d => derive(d, speed));
+    const perDayM = perDayMeters(), speed = +$('#speed').value * kmPerUnit, restEvery = +$('#restEvery').value || 0;
+    const rk = routeKey(), wk = wxKey(), profile = $('#profile').value;
+    let R = cache.rk === rk && cache.route;
+    if (!R) {
+      status('Finding places…');
+      const s = await geocode($('#start').value), e = await geocode($('#end').value);
+      const vias = []; for (const v of $('#via').value.split('\n').map(x => x.trim()).filter(Boolean)) { vias.push(await geocode(v)); await sleep(1100); }
+      status('Routing (can take 10–30 s for long trips)…');
+      const wp = [s, ...vias, e], j = await route(wp, profile), full = buildPoints(j.features[0].geometry.coordinates);
+      R = { ...await simplifyToBudget(full), un: surfaceUnpaved(j.features[0].properties.messages), sn: s.name, en: e.name, wp: wp.map(w => ({ lat: +w.lat.toFixed(5), lon: +w.lon.toFixed(5) })), full };
+      cache = { rk, route: R };
+    }
+    const days = makeStages(R.pts, perDayM, restEvery, parseD($('#date').value), R.cr), rides = days.filter(d => d.type === 'ride');
+    rides.forEach(d => { d.fromName = d.n === 1 ? R.sn : `Day ${d.n - 1} end`; d.toName = d.n === rides.length ? R.en : `Day ${d.n} end`; });
+    const myPlan = plan = { pts: R.pts, full: R.full, wp: R.wp, profile, days, startName: R.sn, endName: R.en, unpaved: R.un };
+    if (cache.wk === wk && cache.wx && cache.wx.length === rides.length) rides.forEach((d, i) => { d.w = unpackW(cache.wx[i]); });
+    else {
+      status('Fetching weather…'); cache.wk = cache.wx = cache.nm = null;
+      try {
+        await loadWeather(days); cache.wx = rides.map(d => packW(d.w)); cache.wk = wk;
+        rides.forEach((d, i) => { d.w = unpackW(cache.wx[i]); }); // use the same rounded values a shared link will have
+      } catch (err) { status('Weather unavailable (' + err.message + ') — comfort uses terrain only.', true); await sleep(1500); }
+    }
+    const named = cache.wk === wk && cache.nm && cache.nm.length === rides.length;
+    if (named) rides.forEach((d, i) => { d.toName = cache.nm[i]; d.fromName = i ? cache.nm[i - 1] : R.sn; });
+    rides.forEach(d => derive(d, speed));
     $('#out').hidden = false; renderAll();
-    status('Done. Naming stage towns in the background…');
-    localStorage.setItem('form', JSON.stringify(Object.fromEntries(['start', 'end', 'via', 'date', 'units', 'perday', 'restEvery', 'speed', 'profile'].map(i => [i, $('#' + i).value]))));
-    nameStages(plan).then(() => status('Done.'));
+    localStorage.setItem('form', JSON.stringify(Object.fromEntries(FIELDS.map(i => [i, $('#' + i).value]))));
+    await buildZ(); writeHash();
+    if (named) status('Done (restored from link, nothing re-fetched).');
+    else {
+      status('Done. Naming stage towns in the background…');
+      nameStages(myPlan).then(async ok => {
+        status('Done.');
+        if (ok && cache.wk === wk) { cache.nm = rides.map(d => d.toName); await buildZ(); writeHash(); }
+      });
+    }
   } catch (err) { status(err.message, true); console.error(err); }
   btn.disabled = false;
-});
+}
+$('#f').addEventListener('submit', ev => { ev.preventDefault(); runPlan(); });
+$('#f').addEventListener('input', writeHash);
+$('#f').addEventListener('change', writeHash); // fires after the units handler has converted the numbers
 
-// restore form
-(() => {
+async function startup() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has('start') && p.has('end')) {
+    FIELDS.forEach(k => { if (p.has(k) && $('#' + k)) $('#' + k).value = p.get(k); });
+    setUnitsUI();
+    if (p.get('z')) await primeCache(p.get('z'));
+    return runPlan();
+  }
   const saved = JSON.parse(localStorage.getItem('form') || 'null');
   if (saved) Object.entries(saved).forEach(([k, v]) => { if ($('#' + k)) $('#' + k).value = v; });
   else $('#date').value = iso(addDays(new Date(), 30));
-  U = $('#units').value === 'mi' ? 'mi' : 'km';
-  document.querySelectorAll('.u-d').forEach(e => e.textContent = U); document.querySelectorAll('.u-s').forEach(e => e.textContent = U === 'mi' ? 'mph' : 'km/h');
-})();
+  setUnitsUI();
+}
+window.addEventListener('hashchange', startup); // pasting another link into the same tab
+startup();
 </script>
 <style>.dn{background:none;border:none;box-shadow:none;color:#fff;font-weight:700;font-size:11px}.dn:before{display:none}</style>
 </body>
