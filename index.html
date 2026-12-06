@@ -92,7 +92,7 @@ tr.rest td{color:var(--mute);background:#fafaf7;font-style:italic}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const BUILD = 'b3ad3d6 2026-12-06 16:15Z';
+const BUILD = '2919d2c 2026-12-06 17:29Z';
 const $ = s => document.querySelector(s);
 $('#build').textContent = 'build ' + BUILD;
 const MI = 1609.344, FT = 3.28084;
@@ -126,7 +126,8 @@ const rain = mm => U === 'mi' ? (mm / 25.4).toFixed(2) + ' in' : mm.toFixed(1) +
 const hrs = h => Math.floor(h) + 'h' + String(Math.round((h % 1) * 60)).padStart(2, '0');
 const dayColor = k => `hsl(${(k * 47) % 360},68%,42%)`;
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-function status(msg, err) { const s = $('#status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+let snapNote = '';
+function status(msg, err) { const s = $('#status'); s.textContent = (snapNote ? snapNote + '\n' : '') + msg; s.className = err ? 'err' : ''; }
 
 // ---------- geocoding / routing ----------
 async function geocode(q) {
@@ -539,10 +540,10 @@ async function buildZ() {
 async function primeCache(z) {
   try {
     const u = await inflate(unb64u(z)), ml = u[0] | u[1] << 8 | u[2] << 16, meta = JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + ml))), bytes = u.slice(4 + ml);
-    if (meta.v !== 1 || meta.rk !== routeKey()) return; // inputs were hand-edited; recompute
+    if (meta.v !== 1 || meta.rk !== routeKey()) { snapNote = 'Link snapshot doesn’t match its inputs — recomputing.'; return; } // inputs were hand-edited
     cache = { rk: meta.rk, z, zrk: meta.rk, route: { pts: finalizePts(decPts(bytes, meta.n), meta.sc), bytes, sc: meta.sc, cr: meta.cr, un: meta.un, sn: meta.sn, en: meta.en, wp: meta.wp.map(([lat, lon]) => ({ lat, lon })) } };
     if (meta.w && meta.wk) { cache.wk = meta.wk; cache.wx = meta.w; cache.nm = meta.nm; }
-  } catch (e) { console.warn('ignoring bad snapshot', e); }
+  } catch (e) { console.warn('ignoring bad snapshot', e); snapNote = 'Link snapshot unreadable (' + e.message + (hasZ ? '; link may have been cut off by the chat app' : '; this browser lacks CompressionStream') + ') — recomputing.'; }
 }
 
 // ---------- events ----------
@@ -603,7 +604,7 @@ async function startup() {
   if (p.has('start') && p.has('end')) {
     FIELDS.forEach(k => { if (p.has(k) && $('#' + k)) $('#' + k).value = p.get(k); });
     setUnitsUI();
-    if (p.get('z')) await primeCache(p.get('z'));
+    snapNote = ''; if (p.get('z')) await primeCache(p.get('z')); else if (p.has('start')) snapNote = 'Link has no snapshot (inputs only) — recomputing.';
     return runPlan();
   }
   const saved = JSON.parse(localStorage.getItem('form') || 'null');
